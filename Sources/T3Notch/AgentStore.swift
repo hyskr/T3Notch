@@ -96,6 +96,7 @@ final class AgentStore {
     private var milestoneQueue: [Milestone] = []
     private var isCheckingMerges = false
     private var previousAttentionKeys: Set<String> = []
+    private var dismissedAttentionKeys: Set<String> = []
     private var attentionSound: NSSound?
     private let reviewStore = ReviewedCompletionStore()
     private let settings: SettingsStore
@@ -1515,6 +1516,7 @@ final class AgentStore {
     /// attention prompt arrives, or the user explicitly expands/shows it again.
     func hideOnce() {
         isManuallyHidden = true
+        dismissedAttentionKeys.formUnion(currentAttentionKeys)
         isHovering = false
         celebration = nil
         presentation = .hidden
@@ -1525,6 +1527,17 @@ final class AgentStore {
     func unhide() {
         isManuallyHidden = false
         recomputePresentation(userInitiated: true)
+    }
+
+    /// Dismisses the popped-up attention/expanded panel when clicking outside,
+    /// without re-expanding for the same pending questions/approvals.
+    func dismissAttention() {
+        dismissedAttentionKeys.formUnion(currentAttentionKeys)
+        isHovering = false
+        celebration = nil
+        presentation = activeThreads.isEmpty && walkthrough == nil ? .hidden : .pill
+        coordinator.setExpanded(false)
+        syncClock()
     }
 
     func collapseIfIdle() {
@@ -1815,6 +1828,14 @@ final class AgentStore {
         return !reviewStore.contains(completionKey(for: scopedThread))
     }
 
+    private var currentAttentionKeys: Set<String> {
+        Set(
+            threads
+                .filter { $0.hasPendingApprovals || $0.hasPendingUserInput }
+                .map { "\($0.id):\($0.hasPendingApprovals):\($0.hasPendingUserInput)" }
+        )
+    }
+
     private func applyCombinedShell(changedEnvironment: EnvironmentID) async {
         // The welcome tour owns the panel while it runs.
         guard !isDemoRunning else { return }
@@ -1842,11 +1863,11 @@ final class AgentStore {
         let attentionThreads = threads.filter {
             $0.hasPendingApprovals || $0.hasPendingUserInput
         }
-        let attentionKeys = Set(
-            attentionThreads.map { "\($0.id):\($0.hasPendingApprovals):\($0.hasPendingUserInput)" }
-        )
-        let newAttention = !attentionKeys.isSubset(of: previousAttentionKeys)
-            && !attentionKeys.isEmpty
+        let attentionKeys = currentAttentionKeys
+        dismissedAttentionKeys.formIntersection(attentionKeys)
+        let undismissedKeys = attentionKeys.subtracting(dismissedAttentionKeys)
+        let newAttention = !undismissedKeys.isSubset(of: previousAttentionKeys)
+            && !undismissedKeys.isEmpty
         previousAttentionKeys = attentionKeys
 
         let activeIds = activeThreads.map(\.id)
@@ -2233,9 +2254,7 @@ final class AgentStore {
             isManuallyHidden = false
         }
 
-        let needsAttention = hasPromptDeliveryFailure || active.contains {
-            $0.hasPendingApprovals || $0.hasPendingUserInput
-        }
+        let needsAttention = hasPromptDeliveryFailure || !currentAttentionKeys.subtracting(dismissedAttentionKeys).isEmpty
 
         let mayExpandForAttention = settings.values.expandOnAttention
         if isManuallyHidden {

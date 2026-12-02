@@ -58,13 +58,26 @@ final class NotchPanelController: NSObject {
     }
 
     /// Clicking the physical notch cutout while manually hidden brings the panel back.
+    /// Clicking anywhere outside an expanded/attention panel dismisses it so it
+    /// won't pop back up for the same pending question.
     private func handleMouseDown() {
-        guard store.isManuallyHidden,
-              let screen = NotchGeometry.preferredScreen(named: store.settingsValues.displayName)
+        guard let screen = NotchGeometry.preferredScreen(named: store.settingsValues.displayName)
         else { return }
-        let notch = NotchGeometry.notchRect(on: screen).insetBy(dx: -8, dy: -4)
-        if notch.contains(NSEvent.mouseLocation) {
-            store.expand()
+        let mouse = NSEvent.mouseLocation
+        if store.isManuallyHidden {
+            let notch = NotchGeometry.notchRect(on: screen).insetBy(dx: -8, dy: -4)
+            if notch.contains(mouse) {
+                store.expand()
+                refresh()
+            }
+            return
+        }
+        if !store.needsOnboarding,
+           (store.presentation == .attention || store.presentation == .expanded),
+           let panel,
+           !panel.panelContains(mouse)
+        {
+            store.dismissAttention()
             refresh()
         }
     }
